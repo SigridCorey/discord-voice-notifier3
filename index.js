@@ -1,6 +1,13 @@
 const { Client, GatewayIntentBits } = require('discord.js');
-const { joinVoiceChannel, createAudioPlayer, createAudioResource, AudioPlayerStatus } = require('@discordjs/voice');
-const https = require('https');
+const {
+  joinVoiceChannel,
+  createAudioPlayer,
+  createAudioResource,
+  AudioPlayerStatus,
+  VoiceConnectionStatus,
+  entersState,
+} = require('@discordjs/voice');
+const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -13,57 +20,73 @@ client.on('ready', () => {
 });
 
 client.on('voiceStateUpdate', async (oldState, newState) => {
-  // Check if user joined a voice channel
+  // Only react when a non-bot user joins a voice channel
   if (!oldState.channel && newState.channel && !newState.member.user.bot) {
     const username = newState.member.user.username;
     const message = `${username} se ha unido a la llamada`;
-    
+    const audioPath = path.join('/tmp', `${Date.now()}.wav`);
+
     try {
-      // Get TTS audio from Google Translate
-      const audioUrl = `https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(message)}&tl=es&client=tw-ob`;
-      const audioPath = path.join('/tmp', `${Date.now()}.mp3`);
-      
-      // Download audio
-      await downloadAudio(audioUrl, audioPath);
-      
-      // Join voice channel
+      // Generate WAV file with espeak in Spanish
+      await generateTTS(message, audioPath);
+
+      // Join the voice channel
       const connection = joinVoiceChannel({
         channelId: newState.channel.id,
         guildId: newState.guild.id,
-        adapterCreator: newState.guild.voiceAdapterCreator
+        adapterCreator: newState.guild.voiceAdapterCreator,
+        selfDeaf: false,
       });
-      
-      // Create and play audio
+
+      // Wait until the connection is ready before playing
+      await entersState(connection, VoiceConnectionStatus.Ready, 10_000);
+
       const player = createAudioPlayer();
       const resource = createAudioResource(audioPath);
-      
+
       player.play(resource);
       connection.subscribe(player);
-      
-      // Disconnect after audio finishes
+
+      // Disconnect and clean up once the audio finishes
       player.on(AudioPlayerStatus.Idle, () => {
         connection.destroy();
-        fs.unlinkSync(audioPath);
+        fs.unlink(audioPath, () => {});
+      });
+
+      player.on('error', (err) => {
+        console.error('Audio player error:', err);
+        connection.destroy();
+        fs.unlink(audioPath, () => {});
+      });
+
+      // Guard against the connection dropping unexpectedly
+      connection.on(VoiceConnectionStatus.Disconnected, () => {
+        connection.destroy();
+        fs.unlink(audioPath, () => {});
       });
     } catch (error) {
       console.error('Error playing notification:', error);
+      fs.unlink(audioPath, () => {});
     }
   }
 });
 
-function downloadAudio(url, filePath) {
+/**
+ * Use espeak to synthesise `text` in Spanish and write a WAV file to `outputPath`.
+ */
+function generateTTS(text, outputPath) {
   return new Promise((resolve, reject) => {
-    const file = fs.createWriteStream(filePath);
-    https.get(url, (response) => {
-      response.pipe(file);
-      file.on('finish', () => {
-        file.close();
-        resolve();
-      });
-    }).on('error', (err) => {
-      fs.unlink(filePath, () => {});
-      reject(err);
-    });
+    execFile(
+      'espeak',
+      ['-v', 'es', '-w', outputPath, text],
+      (error) => {
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
+      }
+    );
   });
 }
 
