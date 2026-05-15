@@ -1,0 +1,13 @@
+{
+  "name": "discord-voice-notifier",
+  "version": "1.0.0",
+  "description": "Discord bot that announces when users join voice channels in Spanish",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.14.0",
+    "@discordjs/voice": "^0.16.1"
+  }
+}
